@@ -19,10 +19,9 @@ use `TextSnapshot` on its own to round-trip text.
 
 ## Installation
 
-For a local checkout, use `.package(path: "../file")`. Once the first
-release is available, add the following dependency and product in
-`Package.swift`. The version range accepts patches in the 0.1 series.
-Before 1.0, a minor release may change the API.
+Add the following dependency and product in `Package.swift`. The version
+range accepts patches in the 0.1 series. Before 1.0, a minor release may
+change the API. For a local checkout, use `.package(path: "../file")`.
 
 ```swift
 dependencies: [
