@@ -1,0 +1,29 @@
+# AltoFile
+
+> Coordinated file I/O for Swift apps on macOS and iOS.
+
+For Swift 6.4 or later on macOS 27 or iOS 27, add `.package(url: "https://github.com/altoswift/file.git", .upToNextMinor(from: "0.1.0"))` and depend on the `AltoFile` product. Import `AltoFile` and create a `FileStore` with a `FileExecutor`. Keep the original snapshot or bytes and pass them back when saving. Handle `FileError.conflict` without discarding the user’s edits. Writers that bypass coordination can still change a file during a save.
+
+## Docs
+
+- [Saving Without Overwriting](https://github.com/altoswift/file/blob/main/Sources/AltoFile/AltoFile.docc/SavingWithoutOverwriting.md): Detect conflicts before saving and create files without overwriting existing names.
+- [Byte-Exact Text](https://github.com/altoswift/file/blob/main/Sources/AltoFile/AltoFile.docc/ByteExactText.md): Preserve the encoding and line endings of a text file across edits.
+- [Symbolic Links](https://github.com/altoswift/file/blob/main/Sources/AltoFile/AltoFile.docc/SymbolicLinks.md): What each operation does when the URL is a symbolic link.
+- [Executors and Concurrency](https://github.com/altoswift/file/blob/main/Sources/AltoFile/AltoFile.docc/ExecutorsAndConcurrency.md): Run blocking file operations on a dedicated serial executor.
+- [Full documentation](https://github.com/altoswift/file/blob/main/docs/llms-full.txt): installation, examples, 4 guides and the public API reference
+
+## API
+
+- [FileStore](https://github.com/altoswift/file/blob/main/docs/llms-full.txt#filestore): Coordinated file operations on a caller-owned serial executor
+- [FileExecutor](https://github.com/altoswift/file/blob/main/docs/llms-full.txt#fileexecutor): A serial executor for blocking file I/O
+- [FileAccess](https://github.com/altoswift/file/blob/main/docs/llms-full.txt#fileaccess): Synchronous file operations, valid only inside `FileStore.withAccess`
+- [CoordinationIntent](https://github.com/altoswift/file/blob/main/docs/llms-full.txt#coordinationintent): What a coordinated access will do to an item, after `NSFileAccessIntent`
+- [TextSnapshot](https://github.com/altoswift/file/blob/main/docs/llms-full.txt#textsnapshot): Text read from a file together with the exact bytes it came from
+- [TextEncoding](https://github.com/altoswift/file/blob/main/docs/llms-full.txt#textencoding): A text file encoding; the BOM is part of the encoding
+- [LineEnding](https://github.com/altoswift/file/blob/main/docs/llms-full.txt#lineending): The line ending a text file uses
+- [MixedLineEndings](https://github.com/altoswift/file/blob/main/docs/llms-full.txt#mixedlineendings): What `TextSnapshot` does with text that mixes line endings
+- [CreatedText](https://github.com/altoswift/file/blob/main/docs/llms-full.txt#createdtext): A text file created under a free name: where it landed and what it holds
+- [FileError](https://github.com/altoswift/file/blob/main/docs/llms-full.txt#fileerror): Why a file operation failed
+- [FileLogger](https://github.com/altoswift/file/blob/main/docs/llms-full.txt#filelogger): Receives one event per `FileStore` operation
+- [FileEvent](https://github.com/altoswift/file/blob/main/docs/llms-full.txt#fileevent): A finished `FileStore` operation, without paths or contents
+- [FileEvent.Operation](https://github.com/altoswift/file/blob/main/docs/llms-full.txt#fileeventoperation): The public `FileStore` operation that ran

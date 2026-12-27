@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [ "*" ]
+  pull_request:
+    branches: [ "*" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  cs:
+    uses: altoswift/.github/.github/workflows/CS.yml@main
+
+  sa:
+    uses: altoswift/.github/.github/workflows/SA.yml@main
+
+  tests:
+    uses: altoswift/.github/.github/workflows/tests.yml@main
+
+  ios:
+    uses: altoswift/.github/.github/workflows/tests-ios.yml@main
+    with:
+      scheme: AltoFile
+
+  docs:
+    uses: altoswift/.github/.github/workflows/docs.yml@main

@@ -1,0 +1,728 @@
+# AltoFile Documentation
+
+Coordinated file I/O for Swift apps on macOS and iOS.
+
+- Detect conflicting edits before saving or removing a file.
+- Preserve the original text encoding, byte order mark and line endings.
+- Create, rename, move and duplicate files without overwriting existing names.
+- Run blocking I/O on a serial executor you own.
+
+Requires Swift 6.4 or later and macOS 27 or iOS 27. No third-party runtime
+dependencies. SwiftPM resolves the DocC plugin for documentation builds.
+
+## Installation
+
+For a local checkout, use `.package(path: "../file")`. Once the first
+release is available, add the following dependency and product in
+`Package.swift`. The version range accepts patches in the 0.1 series.
+Before 1.0, a minor release may change the API.
+
+```swift
+dependencies: [
+    .package(url: "https://github.com/altoswift/file.git", .upToNextMinor(from: "0.1.0"))
+],
+targets: [
+    .target(name: "MyApp", dependencies: [
+        .product(name: "AltoFile", package: "file")
+    ])
+]
+```
+
+The package includes a privacy manifest for the file timestamp APIs
+(`stat`, `lstat` and `fstat`). Check the privacy report in your app archive.
+
+## Examples
+
+### Read and save text
+
+Keep the snapshot you read when opening the document. After each save,
+use the returned snapshot for the next edit.
+
+```swift
+import AltoFile
+
+let store = FileStore(executor: FileExecutor("documents"))
+var snapshot = try await store.readText(at: url, limit: 20 << 20)
+
+let edited = snapshot.text + "\nNew paragraph\n"
+do {
+    snapshot = try await store.writeText(edited, to: url, replacing: snapshot)
+} catch .conflict {
+    // Keep the edit and offer to compare versions or save a copy.
+}
+```
+
+If the bytes differ, the save throws `.conflict`. A deleted target can
+produce `.notFound`. Other errors propagate to the caller. For binary files,
+pass the original `Data` to `writeData(_:to:replacing:)`. Passing `nil`
+requires the destination to be absent.
+
+### Create, rename and remove
+
+```swift
+let note = try await store.createText("# Notes\n", in: folder, preferredName: "Untitled.md")
+let renamed = try await store.rename(note.url, to: "Notes.md")
+try await store.removeItem(at: renamed, ifContentsMatch: note.snapshot.bytes, limit: 20 << 20)
+```
+
+Creation by preferred name tries `Untitled 2.md`, `Untitled 3.md` and so on.
+An explicit creation or rename to a taken name throws `.alreadyExists`.
+To deliberately skip the size and contents checks, use
+`removeItemUnconditionally(at:)`. Both removal methods refuse directories.
+
+### Group operations on one store
+
+```swift
+try await store.withAccess { files throws(FileError) in
+    try files.createDirectory(at: folder)
+    try files.writeData(state, to: stateURL, replacing: previousState)
+}
+```
+
+Capture immutable, Sendable values before calling from `@MainActor`. The block
+runs synchronously on the store's executor. Other calls to that store wait.
+If the write fails, the newly created directory remains.
+
+# Saving Without Overwriting
+
+Detect conflicts before saving and create files without overwriting existing names.
+
+## Overview
+
+Keep the snapshot returned by `FileStore.readText(at:limit:)` while the
+user edits. Pass it to `FileStore.writeText(_:to:replacing:)`. Within one
+coordinated write, the store compares the current bytes to the snapshot.
+
+- If they match, the store stages the new bytes on the same volume and
+  calls `FileManager.replaceItemAt`. Keep the returned snapshot for the next save.
+- If they differ, the store throws `FileError.conflict` and leaves the
+  contents alone. Preserve the user's edit and offer to compare both versions
+  or save a copy. Reading again and immediately retrying with the new snapshot
+  would overwrite the other edit.
+- If the target was deleted, the store can throw `FileError.notFound`.
+  Ask the user before recreating a missing document.
+
+Binary files follow the same rule with `FileStore.readData(at:limit:)` and
+`FileStore.writeData(_:to:replacing:)`. Pass the original bytes, or use
+`nil` to require an absent destination.
+
+### Scope of coordination
+
+`NSFileCoordinator` serializes conflicting coordinated operations. A process
+that writes directly can change the file between the comparison and the swap.
+Atomic replacement concerns visibility of the new bytes. Metadata preservation,
+power-loss durability and remote synchronization depend on the volume and provider.
+
+The app must obtain any required access to the URL. If it starts a
+security-scoped access session, keep it open through the awaited operation
+and balance it afterwards. A provider can delay access, reject coordination
+or report an unavailable item. Keep the edit available while handling errors.
+
+### Create without replacing
+
+`FileStore.createText(_:at:encoding:)` and `FileStore.createData(_:at:)`
+throw `FileError.alreadyExists` when a name is taken. AltoFile stages the
+file and publishes it using `renamex_np(RENAME_EXCL)`. If coordination
+redirects creation to a different path, the operation throws `FileError.conflict`.
+
+`FileStore.createText(_:in:preferredName:)` and
+`FileStore.createData(_:in:preferredName:)` try up to 10,000 candidates,
+starting with the preferred name. Numbered names keep compound extensions
+such as `archive 2.tar.gz`. The generated name must still fit the byte limit.
+
+### Rename, move and duplicate
+
+- `FileStore.rename(_:to:)` accepts a basename. A case-only rename is allowed.
+- `FileStore.move(_:into:)` moves within one volume. A taken name throws
+  `FileError.alreadyExists`.
+- `FileStore.duplicate(_:)` tries `Name copy.ext`, `Name copy 2.ext` and so on.
+
+### Remove an entry
+
+Pass the original bytes and a byte limit to
+`FileStore.removeItem(at:ifContentsMatch:limit:)`. AltoFile compares the
+contents before asking file presenters to prepare for deletion. It checks
+again during deletion coordination because another writer may have changed
+the file in between. A mismatch at either step prevents removal. Presenters
+may already have received the request if the second comparison fails.
+
+`FileStore.removeItemUnconditionally(at:)` skips both checks and can
+remove an entry that changed since you saw it. Both calls refuse directories.
+See Symbolic Links for the distinction between an entry and its target.
+
+# Byte-Exact Text
+
+Preserve the encoding and line endings of a text file across edits.
+
+## Overview
+
+`TextSnapshot` keeps the original bytes and exposes text with LF line endings.
+When you create a snapshot from bytes, AltoFile verifies that encoding the
+decoded text again produces exactly the input bytes.
+
+| Property | Supported values |
+| --- | --- |
+| `TextSnapshot.encoding` | UTF-8 with or without a BOM, UTF-16 little or big endian with a BOM |
+| `TextSnapshot.lineEnding` | LF, CRLF or CR |
+
+### Reading and editing
+
+A file with mixed line endings throws `FileError.mixedLineEndings`.
+A file without a line break defaults to LF. When you edit a snapshot,
+`TextSnapshot.encoded(_:)` converts LF, CRLF and CR to its stored line
+ending. If an edit removes every line break, the snapshot returned by
+`FileStore.writeText(_:to:replacing:)` retains the previous line ending.
+Opening the file afresh defaults to LF again.
+
+AltoFile rejects NUL and inputs that cannot round-trip in the detected
+encoding with `FileError.unsupportedEncoding`. Other control characters,
+including escape and form feed, round-trip unchanged.
+
+### A byte order mark and a leading U+FEFF
+
+The first byte order mark (BOM) identifies the encoding. Any subsequent
+U+FEFF belongs to the text. In BOM-less UTF-8, an initial U+FEFF would
+be consumed as the BOM when the file is opened again. AltoFile throws
+`FileError.unsupportedEncoding` before writing that ambiguous input.
+
+To create a file containing an initial U+FEFF, specify
+`TextEncoding.utf8BOM` or a BOM-marked UTF-16 encoding when calling
+`FileStore.createText(_:at:encoding:)`. This preserves both the BOM
+and the character. `FileStore.createText(_:in:preferredName:)` creates
+BOM-less UTF-8 and returns a `CreatedText` with the selected URL and snapshot.
+
+# Symbolic Links
+
+What each operation does when the URL is a symbolic link.
+
+## Overview
+
+`Data.write(options: .atomic)` on a link's path replaces the link with a
+regular file and leaves the target untouched. AltoFile resolves links where
+the user means the file, and keeps them where the user means the entry.
+
+| Operation | Behaviour |
+| --- | --- |
+| Read | Follows the link |
+| Save | Replaces the target's contents and keeps the link |
+| Rename, move | Renames or moves the link itself |
+| Conditional removal | Compares the target's contents and removes the link if they match |
+| Unconditional removal | Unlinks the entry even when the target is missing or is a directory |
+| Create | Never replaces a link, even a dangling one |
+| Duplicate | Copies the target's contents into a regular file |
+
+`FileAccess.itemExists(at:)` counts a dangling link as an existing entry.
+This metadata check throws if access fails or the URL is not a file URL.
+The result can become stale immediately. Use exclusive creation to claim
+a free name. The app must have access to the target when following a link.
+
+# Executors and Concurrency
+
+Run blocking file operations on a dedicated serial executor.
+
+## Overview
+
+`NSFileCoordinator` blocks while another process holds the file, and a cloud
+file can take seconds to download. A blocked call on the cooperative pool
+starves unrelated tasks, so AltoFile runs I/O on executors you create.
+
+### One executor per kind of work
+
+`FileStore` is an actor whose executor is a `FileExecutor`, a serial
+queue of its own. The store executes one synchronous block at a time.
+Concurrent callers can arrive in any order. Await each operation in turn
+when order matters. Use separate executors if a slow provider should not
+hold up unrelated work.
+
+```swift
+let documents = FileStore(executor: FileExecutor("documents"))
+let search = FileStore(executor: FileExecutor("search"))
+```
+
+### Several operations as one block
+
+`FileStore.withAccess(_:)` runs a synchronous body on the store's
+executor. No other operation of that store interleaves with it. The body
+borrows a `FileAccess` that cannot escape the block. Each write coordinates
+independently. Earlier changes remain if a later call fails.
+
+The closure is `@Sendable`. When calling from `@MainActor`, capture immutable
+URLs and data before entering the closure. Return a Sendable value to update
+your interface after the call.
+
+```swift
+try await store.withAccess { files throws(FileError) in
+    try files.createDirectory(at: folder)
+    try files.writeData(state, to: stateURL, replacing: previousState)
+}
+```
+
+### Custom coordination
+
+Use `FileAccess.coordinate(_:for:_:)` for a single item. For a move, use
+`FileAccess.coordinateMove(_:to:_:)` and perform the move with the two
+URLs supplied to the closure. They can differ from the original URLs.
+Throw if the move fails so that presenters only receive a move notification
+on success. Prefer `FileStore.move(_:into:)` for an exclusive same-volume move.
+
+### Cancellation
+
+An operation whose task is cancelled before it starts fails with
+`FileError.cancelled` and writes nothing. During an operation, the store checks
+for cancellation at specific points, including between read chunks.
+Cancellation can arrive too late to prevent a change. It cannot undo a
+completed operation or earlier writes in a block.
+
+### Logging
+
+A `FileLogger` receives one `FileEvent` per operation: its
+`FileEvent.Operation`, its error and its duration. Events never carry a
+path, a name or file contents.
+
+# API Reference
+
+Every public type of the AltoFile module, in the order of the documentation landing page. Members are grouped by kind, in source order.
+
+## FileStore
+
+```swift
+actor FileStore
+```
+
+Coordinated file operations on a caller-owned serial executor
+
+The store serializes synchronous work on its `FileExecutor`. File contents
+are compared under coordination before a save. Writers that bypass file
+coordination can still change a file between the comparison and the swap.
+An operation cancelled before it starts writes nothing.
+
+Conforms to: Actor, Sendable.
+
+### Initializers
+
+- `init(executor: FileExecutor, logger: (any FileLogger)? = nil)`
+  Creates a store whose operations run on `executor`; `logger` receives one event per operation
+
+### Properties
+
+- `nonisolated var unownedExecutor: UnownedSerialExecutor { get }`
+  Runs the actor on `executor`
+
+### Methods
+
+- `func readData(at url: URL, limit: Int) async throws(FileError) -> Data`
+  Reads at most `limit` bytes; fails with `.tooLarge` above it. A symbolic link is followed.
+- `func writeData(_ data: Data, to url: URL, replacing expected: Data?) async throws(FileError)`
+  Replaces the file with `data` only if the disk still holds `expected`
+
+  `expected == nil`: the file must not exist, and an existing item fails
+  with `.conflict`. A mismatch fails with `.conflict` and writes nothing.
+  Writing through a symbolic link replaces the target and keeps the link.
+- `func removeItem(at url: URL, ifContentsMatch expected: Data, limit: Int) async throws(FileError)`
+  Removes the entry if the file still contains `expected` and fits within `limit`
+
+  Throws `.tooLarge` when either byte count exceeds the limit, `.conflict`
+  on a mismatch and `.unsupportedType` for directories. For a symbolic link,
+  the comparison reads the target and the removal unlinks only the link.
+- `func removeItemUnconditionally(at url: URL) async throws(FileError)`
+  Removes an entry without checking its contents or size
+
+  Directories throw `.unsupportedType`. A symbolic link is removed even
+  if its target is absent or is a directory. The target stays in place.
+- `func createData(_ data: Data, at url: URL) async throws(FileError)`
+  Creates a file at `url`; fails with `.alreadyExists` when the name is taken
+- `func createData(_ data: Data, in directory: URL, preferredName: String) async throws(FileError) -> URL`
+  Creates a file under the first free name: `photo.png`, `photo 2.png`…
+
+  Taken names are skipped, never replaced. Fails with `.invalidName` when
+  `preferredName` is not a basename.
+- `func rename(_ url: URL, to name: String) async throws(FileError) -> URL`
+  Renames the item within its directory, atomically and without overwriting
+
+  `name` is a basename: not empty, `.` or `..`, without `/`, `:` or control
+  characters, at most 255 UTF-8 bytes (`.invalidName` otherwise). A taken
+  name fails with `.alreadyExists`; a case-only change is allowed. A symbolic
+  link is renamed as a link. Returns the new URL.
+- `func move(_ url: URL, into directory: URL) async throws(FileError) -> URL`
+  Moves the item into `directory` under the same name, atomically and without overwriting
+
+  A taken name fails with `.alreadyExists`. Moving into the item's own
+  directory returns `url` unchanged. A symbolic link is moved as a link.
+  Moves within one volume only for now: across volumes the underlying
+  rename fails and the error is `.io(domain: NSPOSIXErrorDomain, code: EXDEV)`.
+- `func duplicate(_ url: URL) async throws(FileError) -> URL`
+  Copies a file next to itself as `Name copy.ext`, `Name copy 2.ext`…
+
+  The copy is a clone on APFS and appears complete or not at all; taken
+  names are skipped, never replaced. Duplicating a symbolic link copies its
+  target's contents under the link's name. Directories fail with `.unsupportedType`.
+- `func readText(at url: URL, limit: Int) async throws(FileError) -> TextSnapshot`
+  Reads and decodes a text file of at most `limit` bytes
+
+  Fails with `.tooLarge`, `.unsupportedEncoding` or `.mixedLineEndings`.
+  A symbolic link is followed.
+- `func writeText(_ text: String, to url: URL, replacing expected: TextSnapshot) async throws(FileError) -> TextSnapshot`
+  Replaces the file with `text` in `expected`'s encoding and line ending
+
+  A mismatch throws `.conflict`. A missing target throws `.notFound`.
+  Writing through a symbolic link replaces the target and keeps the link.
+  A leading U+FEFF in BOM-less UTF-8 throws `.unsupportedEncoding`.
+  Use the returned snapshot for the next write. It retains the previous
+  line ending even when the edit removes every line break.
+- `func createText(_ text: String, at url: URL, encoding: TextEncoding = .utf8) async throws(FileError) -> TextSnapshot`
+  Creates a text file at `url`; fails with `.alreadyExists` when the name is taken
+
+  `text` is written as given, line endings included; text with mixed line
+  endings fails with `.mixedLineEndings`. To store a leading U+FEFF
+  as text, choose an encoding with a BOM. Plain UTF-8 rejects it.
+- `func createText(_ text: String, in directory: URL, preferredName: String) async throws(FileError) -> CreatedText`
+  Creates a UTF-8 text file under the first free name: `Untitled.md`, `Untitled 2.md`…
+
+  A leading U+FEFF throws `.unsupportedEncoding` in this BOM-less format.
+  Taken names (files, directories, symbolic links) are skipped, never
+  replaced. Fails with `.invalidName` when `preferredName` is not a basename.
+- `func withAccess<T>(_ body: @Sendable (borrowing FileAccess) throws(FileError) -> T) async throws(FileError) -> T where T : Sendable`
+  Runs several operations as one synchronous block on the store's executor
+
+  Capture Sendable values such as URLs and immutable data before entering the block.
+  No other operation of this store interleaves with `body`. Each file
+  operation has its own coordination. If a call fails, earlier changes remain.
+
+## FileExecutor
+
+```swift
+final class FileExecutor
+```
+
+A serial executor for blocking file I/O
+
+Each executor owns a dispatch queue, so blocking calls never occupy Swift's
+cooperative thread pool. Work queued behind a blocked operation waits for it:
+apps create one executor per kind of work (documents, navigation, search…)
+so that a slow provider in one does not delay the others.
+
+Conforms to: Executor, Sendable, SerialExecutor.
+
+### Initializers
+
+- `init(_ label: String)`
+  Creates an executor with its own serial queue; `label` names the queue in debuggers
+
+### Methods
+
+- `func enqueue(_ job: consuming ExecutorJob)`
+  Runs `job` on this executor's queue
+- `func checkIsolated()`
+  Traps unless the caller runs on this executor's queue
+
+## FileAccess
+
+```swift
+struct FileAccess
+```
+
+Synchronous file operations, valid only inside `FileStore.withAccess`
+
+The value is borrowed by the `withAccess` body and cannot be copied, stored
+or sent elsewhere. Every call checks that it runs on the store's executor.
+Use Foundation directly inside `coordinate(_:for:_:)` and
+`coordinateMove(_:to:_:)`. Calling another coordinated method from
+these closures can cause a nested coordination.
+
+### Methods
+
+- `func coordinate<T>(_ url: URL, for intent: CoordinationIntent, _ body: (URL) throws(FileError) -> T) throws(FileError) -> T`
+  Runs `body` inside one coordinated access to `url` with the given intent
+
+  `body` receives the URL to use, which may differ from `url` if the item
+  moved. Use `coordinateMove(_:to:_:)` for a move involving two URLs.
+- `func coordinateMove(_ source: URL, to destination: URL, _ body: (URL, URL) throws(FileError) -> Void) throws(FileError) -> URL`
+  Coordinates both ends of a move and returns the coordinated destination
+
+  Move the item using the two URLs supplied to `body`. Throw on failure.
+  Returning normally tells file presenters that the move succeeded.
+- `func readData(at url: URL, limit: Int) throws(FileError) -> Data`
+  Reads at most `limit` bytes, coordinated
+- `func writeData(_ data: Data, to url: URL, replacing expected: Data?) throws(FileError)`
+  Same contract as `FileStore.writeData(_:to:replacing:)`
+- `func createText(_ snapshot: TextSnapshot, at url: URL) throws(FileError)`
+  Creates `url` with `snapshot.bytes`; fails with `.alreadyExists` when the name is taken
+- `func createDirectory(at url: URL) throws(FileError)`
+  Creates the directory and any missing parents; an existing directory is not an error
+- `func itemExists(at url: URL) throws(FileError) -> Bool`
+  Whether a directory entry exists at `url`; a dangling symbolic link counts
+
+  This is a point-in-time metadata lookup. A non-file URL throws `.unavailable`.
+  Use exclusive creation when the absence of an entry matters.
+
+## CoordinationIntent
+
+```swift
+enum CoordinationIntent
+```
+
+What a coordinated access will do to an item, after `NSFileAccessIntent`
+
+Conforms to: Equatable, Hashable, Sendable.
+
+### Cases
+
+- `case reading`
+  Read the item's contents or metadata
+- `case writing`
+  Update contents or create an item without announcing a deletion
+- `case deleting`
+  Remove the item
+
+## TextSnapshot
+
+```swift
+struct TextSnapshot
+```
+
+Text read from a file together with the exact bytes it came from
+
+`bytes` doubles as the optimistic concurrency token: a write states the
+snapshot it replaces and fails with `.conflict` when the disk holds anything
+else. `text` always uses `\n`; `encoded(_:)` restores the file's encoding,
+BOM and line ending, so unchanged text produces identical bytes.
+
+Conforms to: Equatable, Sendable.
+
+### Initializers
+
+- `init(bytes: Data, mixedLineEndings: MixedLineEndings = .reject) throws(FileError)`
+  Decodes `bytes`
+
+  Fails with `.unsupportedEncoding` when the bytes are not UTF-8 or BOM-marked
+  UTF-16, contain a NUL character (binary content), or would not encode back
+  to the same bytes; with `.mixedLineEndings` when line endings differ.
+
+### Properties
+
+- `let bytes: Data`
+  The bytes on disk, BOM included
+- `let text: String`
+  The decoded text, with every line ending as `\n`
+- `let encoding: TextEncoding`
+  The detected encoding
+- `let lineEnding: LineEnding`
+  The detected line ending
+
+### Methods
+
+- `func encoded(_ text: String) throws(FileError) -> Data`
+  Bytes for `text` in this snapshot's encoding, BOM and line ending
+
+  Any `\r\n` or `\r` in `text` is written with this snapshot's line ending.
+  Throws `.unsupportedEncoding` for NUL or a leading U+FEFF in BOM-less UTF-8.
+
+## TextEncoding
+
+```swift
+enum TextEncoding
+```
+
+A text file encoding; the BOM is part of the encoding
+
+Conforms to: Equatable, Hashable, Sendable.
+
+### Cases
+
+- `case utf8`
+  UTF-8 without a byte order mark
+- `case utf8BOM`
+  UTF-8 starting with `EF BB BF`
+- `case utf16LE`
+  UTF-16 little endian starting with `FF FE`
+- `case utf16BE`
+  UTF-16 big endian starting with `FE FF`
+
+## LineEnding
+
+```swift
+enum LineEnding
+```
+
+The line ending a text file uses
+
+Conforms to: Equatable, Hashable, Sendable.
+
+### Cases
+
+- `case lf`
+  `\n`; also the default for text without any line break
+- `case crlf`
+  `\r\n`
+- `case cr`
+  `\r`
+
+## MixedLineEndings
+
+```swift
+enum MixedLineEndings
+```
+
+What `TextSnapshot` does with text that mixes line endings
+
+Conforms to: Equatable, Hashable, Sendable.
+
+### Cases
+
+- `case reject`
+  Fail with `.mixedLineEndings`, so a save can never rewrite line endings the user did not touch
+
+## CreatedText
+
+```swift
+struct CreatedText
+```
+
+A text file created under a free name: where it landed and what it holds
+
+Conforms to: Equatable, Sendable.
+
+### Properties
+
+- `let url: URL`
+  The new file's location, with the name that was free
+- `let snapshot: TextSnapshot`
+  The file's contents, ready to pass to `FileStore.writeText(_:to:replacing:)`
+
+## FileError
+
+```swift
+enum FileError
+```
+
+Why a file operation failed
+
+Cases carry values only, never user-facing text: apps map them to their own
+messages. Before 1.0, a minor release may add cases; handle the cases you
+need and end with a plain `catch` rather than switching exhaustively.
+
+Conforms to: Equatable, Error, Sendable.
+
+### Cases
+
+- `case notFound`
+  The item, or a directory on its path, does not exist
+- `case alreadyExists`
+  The destination name is taken; nothing was overwritten
+- `case permissionDenied`
+  The item or its directory cannot be read or written with the current permissions
+- `case unavailable`
+  The item cannot be reached now, e.g. a cloud file that is not available or a non-file URL
+- `case conflict`
+  The contents or destination differ from what the operation expected
+- `case tooLarge(limit: Int)`
+  The item is larger than the byte limit the caller passed
+- `case unsupportedEncoding`
+  Unsupported encoding, NUL in text, or text that cannot round-trip in the chosen encoding
+- `case unsupportedType`
+  The item's kind is not supported by the operation, e.g. a directory where a file is expected
+- `case mixedLineEndings`
+  The text mixes line endings and the snapshot policy rejects them
+- `case invalidName`
+  A name is empty, `.` or `..`, contains `/`, `:` or control characters, or exceeds 255 UTF-8 bytes
+- `case cancelled`
+  Cancellation was observed. Earlier operations in a withAccess block can have succeeded.
+- `case coordinationFailed(code: Int)`
+  `NSFileCoordinator` refused or failed the coordination with this Cocoa error code
+- `case io(domain: String, code: Int)`
+  Any other failure, as the underlying error's domain and code
+
+## FileLogger
+
+```swift
+protocol FileLogger : Sendable
+```
+
+Receives one event per `FileStore` operation
+
+Events carry an operation kind, an error case and a duration, never a path,
+a name or file contents. The store calls the logger synchronously on its
+executor, so implementations must return quickly.
+
+Conforms to: Sendable.
+
+### Methods
+
+- `func fileOperation(_ event: FileEvent)`
+  Called once when an operation finishes, successfully or not
+
+## FileEvent
+
+```swift
+struct FileEvent
+```
+
+A finished `FileStore` operation, without paths or contents
+
+Conforms to: Equatable, Sendable.
+
+Nested types: `FileEvent.Operation`.
+
+### Initializers
+
+- `init(operation: Operation, error: FileError?, duration: Duration)`
+  Creates an event; the store creates them, tests may too
+
+### Properties
+
+- `let operation: Operation`
+  The operation that ran
+- `let error: FileError?`
+  The failure, or `nil` when the operation succeeded
+- `let duration: Duration`
+  Time spent on the store's executor, including coordination waits
+
+## FileEvent.Operation
+
+```swift
+struct Operation
+```
+
+The public `FileStore` operation that ran
+
+A struct rather than an enum so that later versions can add operations
+without breaking a client's exhaustive `switch`
+
+Conforms to: CustomStringConvertible, Equatable, Hashable, RawRepresentable, Sendable.
+
+### Initializers
+
+- `init(rawValue: String)`
+  Creates an operation from its name; the store uses the static values
+
+### Properties
+
+- `let rawValue: String`
+  The operation's name, stable across versions, e.g. `"writeText"`
+- `var description: String { get }`
+  The operation's name
+
+### Static
+
+- `static let readText: FileEvent.Operation`
+  `FileStore.readText(at:limit:)`
+- `static let writeText: FileEvent.Operation`
+  `FileStore.writeText(_:to:replacing:)`
+- `static let createText: FileEvent.Operation`
+  `FileStore.createText(_:at:encoding:)` and `FileStore.createText(_:in:preferredName:)`
+- `static let readData: FileEvent.Operation`
+  `FileStore.readData(at:limit:)`
+- `static let writeData: FileEvent.Operation`
+  `FileStore.writeData(_:to:replacing:)`
+- `static let createData: FileEvent.Operation`
+  `FileStore.createData(_:at:)` and `FileStore.createData(_:in:preferredName:)`
+- `static let removeItem: FileEvent.Operation`
+  Both conditional and unconditional removals
+- `static let rename: FileEvent.Operation`
+  `FileStore.rename(_:to:)`
+- `static let move: FileEvent.Operation`
+  `FileStore.move(_:into:)`
+- `static let duplicate: FileEvent.Operation`
+  `FileStore.duplicate(_:)`
+- `static let access: FileEvent.Operation`
+  `FileStore.withAccess(_:)`
