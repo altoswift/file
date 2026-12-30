@@ -9,8 +9,8 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Build the documentation with Xcode’s DocC and SwiftPM’s public symbol
   graph. AltoFile no longer declares a package dependency on the DocC plugin.
-- Move documentation checks and line coverage reporting to the shared
-  AltoSwift workflows. Remove the package-local scripts.
+- Run all six CI checks on a single Mac with the shared AltoSwift workflow.
+  Collect coverage during the macOS tests and remove the package-local scripts.
 
 ## [0.1.0] - 2026-12-27
 

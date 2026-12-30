@@ -123,7 +123,7 @@ swift format lint --strict --recursive Sources Tests
 ```
 
 Open `Package.swift` in Xcode to run the tests on an iOS simulator or
-build documentation. The [shared documentation workflow](https://github.com/altoswift/.github#documentation)
+build documentation. The [shared workflow](https://github.com/altoswift/.github#swift-package-ci)
 checks the public API and the Markdown reference.
 
 ## License
