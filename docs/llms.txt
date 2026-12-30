@@ -2,7 +2,7 @@
 
 > Coordinated file I/O for Swift apps on macOS and iOS.
 
-For Swift 6.4 or later on macOS 27 or iOS 27, add `.package(url: "https://github.com/altoswift/file.git", .upToNextMinor(from: "0.1.0"))` and depend on the `AltoFile` product. Import `AltoFile` and create a `FileStore` with a `FileExecutor`. Keep the original snapshot or bytes and pass them back when saving. Handle `FileError.conflict` without discarding the user’s edits. Writers that bypass coordination can still change a file during a save.
+For Swift 6.4 or later on macOS 27 or iOS 27, add `.package(url: "https://github.com/altoswift/file.git", .upToNextMinor(from: "0.1.1"))` and depend on the `AltoFile` product. Import `AltoFile` and create a `FileStore` with a `FileExecutor`. Keep the original snapshot or bytes and pass them back when saving. Handle `FileError.conflict` without discarding the user’s edits. Writers that bypass coordination can still change a file during a save.
 
 ## Docs
 

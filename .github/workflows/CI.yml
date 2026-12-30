@@ -32,3 +32,6 @@ jobs:
 
   docs:
     uses: altoswift/.github/.github/workflows/docs.yml@main
+
+  coverage:
+    uses: altoswift/.github/.github/workflows/coverage.yml@main

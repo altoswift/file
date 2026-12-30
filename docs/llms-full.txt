@@ -7,8 +7,7 @@ Coordinated file I/O for Swift apps on macOS and iOS.
 - Create, rename, move and duplicate files without overwriting existing names.
 - Run blocking I/O on a serial executor you own.
 
-Requires Swift 6.4 or later and macOS 27 or iOS 27. No third-party runtime
-dependencies. SwiftPM resolves the DocC plugin for documentation builds.
+Requires Swift 6.4 or later and macOS 27 or iOS 27. No package dependencies.
 
 ## Installation
 
@@ -18,7 +17,7 @@ change the API. For a local checkout, use `.package(path: "../file")`.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/altoswift/file.git", .upToNextMinor(from: "0.1.0"))
+    .package(url: "https://github.com/altoswift/file.git", .upToNextMinor(from: "0.1.1"))
 ],
 targets: [
     .target(name: "MyApp", dependencies: [

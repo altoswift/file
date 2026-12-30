@@ -1,4 +1,4 @@
-# AltoFile
+# ![AltoFile](.github/banner.svg)
 
 Coordinated file I/O for Swift apps on macOS and iOS.
 
@@ -7,8 +7,7 @@ Coordinated file I/O for Swift apps on macOS and iOS.
 - Create, rename, move and duplicate files without overwriting existing names.
 - Run blocking I/O on a serial executor you own.
 
-Requires Swift 6.4 or later and macOS 27 or iOS 27. No third-party runtime
-dependencies. SwiftPM resolves the DocC plugin for documentation builds.
+Requires Swift 6.4 or later and macOS 27 or iOS 27. No package dependencies.
 
 ## When to use it
 
@@ -25,7 +24,7 @@ change the API. For a local checkout, use `.package(path: "../file")`.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/altoswift/file.git", .upToNextMinor(from: "0.1.0"))
+    .package(url: "https://github.com/altoswift/file.git", .upToNextMinor(from: "0.1.1"))
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
@@ -118,15 +117,14 @@ security-scoped access active until the awaited operation finishes.
 ## Development
 
 ```sh
-swift build
-swift test                 # macOS
-script/test-ios.sh         # iOS Simulator
+swift build -c release -Xswiftc -warnings-as-errors
+swift test
 swift format lint --strict --recursive Sources Tests
-script/doc-coverage.sh     # check public documentation against the symbol graph
-script/docs.sh             # build DocC with warnings as errors
-script/llms.sh             # regenerate docs/llms*.txt after API or doc changes
-script/coverage.sh         # line coverage
 ```
+
+Open `Package.swift` in Xcode to run the tests on an iOS simulator or
+build documentation. The [shared documentation workflow](https://github.com/altoswift/.github#documentation)
+checks the public API and the Markdown reference.
 
 ## License
 

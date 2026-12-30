@@ -19,11 +19,6 @@ let package = Package(
     products: [
         .library(name: "AltoFile", targets: ["AltoFile"])
     ],
-    dependencies: [
-        // Documentation only: `swift package generate-documentation`
-        // (script/docs.sh). Plugins are not linked into AltoFile's clients.
-        .package(url: "https://github.com/swiftlang/swift-docc-plugin", from: "1.4.0")
-    ],
     targets: [
         .target(
             name: "AltoFile",
