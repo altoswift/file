@@ -26,7 +26,7 @@ Writers that bypass coordination can change the file during a save.
 See <doc:SavingWithoutOverwriting> for conflict handling and access requirements.
 
 AltoFile requires Swift 6.4 or later and macOS 27 or iOS 27.
-It has no third-party runtime dependencies.
+It has no package dependencies.
 
 ## Topics
 

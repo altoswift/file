@@ -3,6 +3,15 @@
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-30
+
+### Changed
+
+- Build the documentation with Xcode’s DocC and SwiftPM’s public symbol
+  graph. AltoFile no longer declares a package dependency on the DocC plugin.
+- Run all six CI checks on a single Mac with the shared AltoSwift workflow.
+  Collect coverage during the macOS tests and remove the package-local scripts.
+
 ## [0.1.0] - 2026-12-27
 
 ### Added
@@ -23,4 +32,5 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A privacy manifest for file timestamp APIs, four DocC guides and a
   generated Markdown reference.
 
+[0.1.1]: https://github.com/altoswift/file/compare/0.1.0...0.1.1
 [0.1.0]: https://github.com/altoswift/file/releases/tag/0.1.0
